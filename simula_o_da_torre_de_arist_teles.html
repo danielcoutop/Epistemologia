@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Argumento da Torre: Aristóteles vs Galileu</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #0f172a; /* bg-slate-900 */
+        }
+        #canvas-container {
+            width: 100%;
+            height: calc(100vh - 80px); /* Subtrai a altura do painel de controlo */
+            position: relative;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+    </style>
+</head>
+<body class="text-slate-200 font-sans flex flex-col">
+
+    <!-- Painel de Controlo -->
+    <div class="h-20 bg-slate-800 border-b border-slate-700 p-4 flex flex-col sm:flex-row justify-between items-center z-10 shadow-lg">
+        <div class="mb-2 sm:mb-0">
+            <h1 class="text-xl font-bold text-white">A Queda dos Corpos</h1>
+            <p class="text-xs text-slate-400">Ponto de vista de um observador no espaço absoluto</p>
+        </div>
+        
+        <div class="flex items-center space-x-6">
+            <!-- Seletores de Modelo Físico -->
+            <div class="flex bg-slate-900 rounded-lg p-1 border border-slate-700">
+                <label class="cursor-pointer">
+                    <input type="radio" name="physicsMode" value="aristotelian" class="peer sr-only" checked>
+                    <div class="px-4 py-2 rounded-md peer-checked:bg-blue-600 peer-checked:text-white text-slate-400 hover:text-white transition-colors text-sm font-medium">
+                        Física Aristotélica
+                    </div>
+                </label>
+                <label class="cursor-pointer">
+                    <input type="radio" name="physicsMode" value="galilean" class="peer sr-only">
+                    <div class="px-4 py-2 rounded-md peer-checked:bg-emerald-600 peer-checked:text-white text-slate-400 hover:text-white transition-colors text-sm font-medium">
+                        Física Galileana (Inércia)
+                    </div>
+                </label>
+            </div>
+
+            <!-- Botão de Ação -->
+            <button id="dropBtn" class="bg-amber-600 hover:bg-amber-500 text-white px-6 py-2 rounded-lg font-bold shadow-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+                Largar Objeto
+            </button>
+        </div>
+    </div>
+
+    <!-- Área de Simulação -->
+    <div id="canvas-container">
+        <canvas id="simCanvas"></canvas>
+        
+        <!-- Caixa de Explicação Dinâmica -->
+        <div id="infoBox" class="absolute top-4 left-4 max-w-sm bg-slate-800/80 backdrop-blur border border-slate-600 p-4 rounded-lg shadow-xl pointer-events-none">
+            <h2 id="infoTitle" class="text-lg font-bold text-blue-400 mb-2">Modelo Aristotélico</h2>
+            <p id="infoText" class="text-sm text-slate-300">
+                A Terra (e a torre) movem-se para a direita. Ao largar a pedra, esta cai a direito no espaço absoluto. Como a torre se deslocou durante a queda, a pedra atinge o solo a oeste (esquerda) da torre.
+            </p>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('simCanvas');
+        const ctx = canvas.getContext('2d');
+        const dropBtn = document.getElementById('dropBtn');
+        const modeRadios = document.querySelectorAll('input[name="physicsMode"]');
+        
+        const infoTitle = document.getElementById('infoTitle');
+        const infoText = document.getElementById('infoText');
+
+        // Constantes da simulação
+        const TOWER_VELOCITY = 3; // Velocidade da Terra para a direita
+        const GRAVITY = 0.15; // Aceleração da gravidade
+        const TOWER_WIDTH = 50;
+        const TOWER_HEIGHT = 350;
+        const BALL_RADIUS = 12;
+        
+        // Estado da simulação
+        let width, height, groundLevel;
+        let mode = 'aristotelian'; // 'aristotelian' ou 'galilean'
+        let state = 'ready'; // 'ready', 'dropping', 'landed'
+        
+        let towerX = 0;
+        let ball = { x: 0, y: 0, vx: 0, vy: 0 };
+        let trail = []; // Armazena a trajetória do objeto
+
+        // Textos descritivos
+        const texts = {
+            aristotelian: {
+                title: "Modelo Aristotélico (Sem Inércia)",
+                color: "#60a5fa", // blue-400
+                desc: "A Terra (e a torre) movem-se para a direita. Ao largar a pedra, esta cai a direito no espaço absoluto (velocidade horizontal = 0). Como a torre avança durante a queda, a pedra aterra longe da base."
+            },
+            galilean: {
+                title: "Modelo Galileano (Com Inércia)",
+                color: "#34d399", // emerald-400
+                desc: "A pedra herda a velocidade horizontal da Terra. Ao ser largada, continua a mover-se para a direita à mesma velocidade da torre enquanto cai. Descreve uma parábola no espaço e aterra na base."
+            }
+        };
+
+        // Redimensionamento do Ecrã
+        function resize() {
+            canvas.width = canvas.parentElement.clientWidth;
+            canvas.height = canvas.parentElement.clientHeight;
+            width = canvas.width;
+            height = canvas.height;
+            groundLevel = height - 60;
+            
+            if (state === 'ready') {
+                towerX = width * 0.15; // Posição inicial no ecrã
+            }
+        }
+        window.addEventListener('resize', resize);
+
+        // Reiniciar o estado da simulação
+        function resetSim() {
+            state = 'ready';
+            trail = [];
+            towerX = width * 0.15;
+            dropBtn.disabled = false;
+            dropBtn.innerText = "Largar Objeto";
+        }
+
+        // Alterar o modo de física
+        modeRadios.forEach(radio => {
+            radio.addEventListener('change', (e) => {
+                mode = e.target.value;
+                infoTitle.innerText = texts[mode].title;
+                infoTitle.style.color = texts[mode].color;
+                infoText.innerText = texts[mode].desc;
+                resetSim();
+            });
+        });
+
+        // Evento de largar o objeto
+        dropBtn.addEventListener('click', () => {
+            if (state !== 'ready') return;
+            
+            state = 'dropping';
+            dropBtn.disabled = true;
+            dropBtn.innerText = "Em queda...";
+            
+            ball.vy = 0;
+            if (mode === 'aristotelian') {
+                ball.vx = 0; // Não herda movimento horizontal
+            } else {
+                ball.vx = TOWER_VELOCITY; // Herda a inércia da torre
+            }
+        });
+
+        // Loop de Atualização Física
+        function update() {
+            // A torre (e a Terra) movem-se sempre a uma velocidade constante
+            towerX += TOWER_VELOCITY;
+
+            // Enrolamento do ecrã se a torre sair pela direita (apenas antes de largar)
+            if (state === 'ready' && towerX > width) {
+                towerX = -TOWER_WIDTH;
+            }
+
+            if (state === 'ready') {
+                // Objeto no topo da torre
+                ball.x = towerX + TOWER_WIDTH / 2;
+                ball.y = groundLevel - TOWER_HEIGHT - BALL_RADIUS;
+            } 
+            else if (state === 'dropping') {
+                // Aplica a gravidade e a velocidade
+                ball.vy += GRAVITY;
+                ball.x += ball.vx;
+                ball.y += ball.vy;
+
+                // Guarda a posição para desenhar o rastro
+                if (trail.length === 0 || ball.y - trail[trail.length-1].y > 2) {
+                    trail.push({ x: ball.x, y: ball.y });
+                }
+
+                // Colisão com o solo
+                if (ball.y >= groundLevel - BALL_RADIUS) {
+                    ball.y = groundLevel - BALL_RADIUS;
+                    state = 'landed';
+                    dropBtn.innerText = "Aguarde...";
+                    
+                    // Reinicia a simulação após 4 segundos
+                    setTimeout(resetSim, 4000);
+                }
+            } 
+            else if (state === 'landed') {
+                // Após aterrar, o objeto é arrastado pela fricção do solo, 
+                // movendo-se à mesma velocidade da Terra
+                ball.x += TOWER_VELOCITY;
+            }
+        }
+
+        // Loop de Desenho (Renderização)
+        function draw() {
+            // Limpa o ecrã
+            ctx.clearRect(0, 0, width, height);
+
+            // 1. Desenhar a Grelha de Fundo (Representa o Espaço Absoluto Fixo)
+            ctx.strokeStyle = '#1e293b'; // slate-800
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            for (let x = 0; x < width; x += 50) {
+                ctx.moveTo(x, 0); ctx.lineTo(x, height);
+            }
+            for (let y = 0; y < height; y += 50) {
+                ctx.moveTo(0, y); ctx.lineTo(width, y);
+            }
+            ctx.stroke();
+
+            // 2. Desenhar o Solo em movimento
+            ctx.fillStyle = '#334155'; // slate-700
+            ctx.fillRect(0, groundLevel, width, height - groundLevel);
+            
+            // Marcas no solo para evidenciar o movimento
+            ctx.strokeStyle = '#475569'; // slate-600
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            let offset = towerX % 100; // Cria o efeito de esteira rolante
+            for (let x = offset - 100; x < width + 100; x += 100) {
+                ctx.moveTo(x, groundLevel);
+                ctx.lineTo(x - 20, groundLevel + 30);
+            }
+            ctx.stroke();
+
+            // Linha superior do solo
+            ctx.strokeStyle = '#94a3b8';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(0, groundLevel);
+            ctx.lineTo(width, groundLevel);
+            ctx.stroke();
+
+            // 3. Desenhar a Torre
+            ctx.fillStyle = '#64748b'; // slate-500
+            ctx.fillRect(towerX, groundLevel - TOWER_HEIGHT, TOWER_WIDTH, TOWER_HEIGHT);
+            
+            // Detalhes da Torre (Janelas/Tijolos)
+            ctx.fillStyle = '#475569';
+            for (let y = groundLevel - TOWER_HEIGHT + 20; y < groundLevel; y += 40) {
+                ctx.fillRect(towerX + 10, y, 10, 15);
+                ctx.fillRect(towerX + 30, y, 10, 15);
+            }
+            // Base/topo da torre
+            ctx.fillStyle = '#94a3b8';
+            ctx.fillRect(towerX - 10, groundLevel - TOWER_HEIGHT, TOWER_WIDTH + 20, 10);
+            ctx.fillRect(towerX - 5, groundLevel - 10, TOWER_WIDTH + 10, 10);
+
+            // 4. Desenhar a Trajetória (Rastro) no espaço absoluto
+            if (trail.length > 0) {
+                ctx.strokeStyle = mode === 'aristotelian' ? '#93c5fd' : '#6ee7b7'; // Cores correspondentes
+                ctx.lineWidth = 3;
+                ctx.setLineDash([5, 5]); // Linha tracejada
+                ctx.beginPath();
+                ctx.moveTo(trail[0].x, trail[0].y);
+                for (let i = 1; i < trail.length; i++) {
+                    ctx.lineTo(trail[i].x, trail[i].y);
+                }
+                ctx.stroke();
+                ctx.setLineDash([]); // Restaura a linha contínua
+            }
+
+            // Destacar o erro Aristotélico (distância entre a base e o impacto)
+            if (state === 'landed' && mode === 'aristotelian') {
+                const baseX = towerX + TOWER_WIDTH / 2;
+                ctx.strokeStyle = '#ef4444'; // red-500
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(ball.x, groundLevel);
+                ctx.lineTo(baseX, groundLevel);
+                ctx.stroke();
+                
+                // Texto indicativo do desvio
+                ctx.fillStyle = '#ef4444';
+                ctx.font = 'bold 14px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText('Desvio Aristotélico', ball.x + (baseX - ball.x) / 2, groundLevel - 10);
+            }
+
+            // 5. Desenhar o Objeto (Pedra/Bola)
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, BALL_RADIUS, 0, Math.PI * 2);
+            ctx.fillStyle = '#f59e0b'; // amber-500
+            ctx.fill();
+            ctx.strokeStyle = '#b45309';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+        }
+
+        // Motor principal da animação
+        function loop() {
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+
+        // Iniciar
+        resize();
+        loop();
+
+    </script>
+</body>
+</html>
